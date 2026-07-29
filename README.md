@@ -100,6 +100,17 @@ generate a warning (same as any unrecognized assets).
 
 Defaults to `true`, which deletes all inlined files that were inlined. A use case for turning this to `false` would be if you would like sourcemaps to be generated so you can upload them to an error tracking platform like Sentry.io.
 
+### excludeInlinedFromPreload
+
+Defaults to `true`. Vite bakes module preload dependency lists into the bundle (and into entry HTML files) so lazily-imported chunks can preload their JS/CSS dependencies. Assets that this plugin inlines into the HTML no longer need those requests — the styles/scripts are already part of the page — and the requests will even 404 when `deleteInlinedFiles` removed the files.
+
+This option works on two levels:
+
+1. It injects a `build.modulePreload.resolveDependencies` function that filters assets matching `inlinePattern` (all JS/CSS when the pattern list is empty) out of the preload dependency lists for entry HTML files. A `resolveDependencies` function you configured yourself is still honored and runs first.
+2. Vite deliberately never passes CSS dependencies of dynamic imports to `resolveDependencies`, and bakes those lists (`__vite__mapDeps` tables) into chunks only after user plugins ran in normal hook order. So a companion plugin (`vite:singlefile:preload-deps-finalizer`) rewrites the affected chunks in a `generateBundle` hook with `order: "post"`, which Rollup runs after every normal-order `generateBundle` — including Vite's. Only assets that were actually inlined into an HTML file are removed from the tables, and call-site indexes are remapped accordingly. The rewrite is fail-safe: tables it cannot fully parse (runtime expressions from `experimental.renderBuiltUrl`, unexpected helper formats, out-of-range indexes, call-site lookalikes inside strings or member expressions) are left untouched. Because chunk code is modified in memory rather than on disk, the final bundle contains the corrected code; note that plugins whose own `generateBundle` ran earlier (normal order, or post order registered before the finalizer) still observe the pre-fix code, so anything that needs the final chunk code should run after the finalizer or read the emitted files in `writeBundle`/`closeBundle`.
+
+One caveat: the rewrite is skipped when sourcemaps are enabled, since modifying chunk code would invalidate them. In that case a warning is emitted — if `deleteInlinedFiles` removed the inlined files, you should set `deleteInlinedFiles: false` to avoid 404s at runtime.
+
 ### overrideConfig
 
 The recommended configuration really is recommended, but if you need to tweak something it is doing, you can put your own partial rollup configuration in this object to override this plugin's defaults. For example, the default base URL for public non-inlined files is "./", but if you need it to be absolute, you can use `overrideConfig: { base: "/" }` to set it.
